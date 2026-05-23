@@ -87,42 +87,59 @@ export default function ProposalsPage() {
     setLoading(true);
     setError("");
 
-    const request = tab === "recibidas" ? proposalsAPI.getReceived() : proposalsAPI.getSent();
-    request
-      .then((res) => {
-        if (cancelled) return;
-        const data = Array.isArray(res.data) ? (res.data as BackendProposalDTO[]) : [];
-        const mapped = data.map((dto) => toView(dto, tab === "recibidas" ? "recibida" : "enviada"));
-        setProposals(mapped);
-      })
-      .catch((err: any) => {
-        if (cancelled) return;
-        setProposals([]);
-        setError(err?.response?.data?.message || "No se pudieron cargar las propuestas");
-      })
-      .finally(() => {
-        if (cancelled) return;
-        setLoading(false);
-      });
+    const loadProposals = () => {
+      const request = tab === "recibidas" ? proposalsAPI.getReceived() : proposalsAPI.getSent();
+      request
+        .then((res) => {
+          if (cancelled) return;
+          const data = Array.isArray(res.data) ? (res.data as BackendProposalDTO[]) : [];
+          const mapped = data.map((dto) => toView(dto, tab === "recibidas" ? "recibida" : "enviada"));
+          setProposals(mapped);
+        })
+        .catch((err: any) => {
+          if (cancelled) return;
+          setProposals([]);
+          setError(err?.response?.data?.message || "No se pudieron cargar las propuestas");
+        })
+        .finally(() => {
+          if (cancelled) return;
+          setLoading(false);
+        });
+    };
+
+    loadProposals();
+
+    // Polling cada 5 segundos para actualizaciones en tiempo real
+    const interval = setInterval(loadProposals, 5000);
 
     return () => {
       cancelled = true;
+      clearInterval(interval);
     };
   }, [tab]);
 
   useEffect(() => {
     let cancelled = false;
-    Promise.allSettled([proposalsAPI.getReceived(), proposalsAPI.getSent()])
-      .then(([rec, sent]) => {
-        if (cancelled) return;
-        const recibidas = rec.status === "fulfilled" && Array.isArray(rec.value.data) ? rec.value.data.length : 0;
-        const enviadas = sent.status === "fulfilled" && Array.isArray(sent.value.data) ? sent.value.data.length : 0;
-        setCounts({ recibidas, enviadas });
-      })
-      .catch(() => undefined);
+
+    const loadCounts = () => {
+      Promise.allSettled([proposalsAPI.getReceived(), proposalsAPI.getSent()])
+        .then(([rec, sent]) => {
+          if (cancelled) return;
+          const recibidas = rec.status === "fulfilled" && Array.isArray(rec.value.data) ? rec.value.data.length : 0;
+          const enviadas = sent.status === "fulfilled" && Array.isArray(sent.value.data) ? sent.value.data.length : 0;
+          setCounts({ recibidas, enviadas });
+        })
+        .catch(() => undefined);
+    };
+
+    loadCounts();
+
+    // Polling cada 5 segundos para actualizaciones de contadores
+    const interval = setInterval(loadCounts, 5000);
 
     return () => {
       cancelled = true;
+      clearInterval(interval);
     };
   }, []);
 

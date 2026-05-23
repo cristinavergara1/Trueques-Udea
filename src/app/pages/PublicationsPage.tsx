@@ -49,6 +49,11 @@ export default function PublicationsPage() {
   // Cargar publicaciones al montar
   useEffect(() => {
     loadPublications();
+
+    // Polling cada 10 segundos para nuevas publicaciones
+    const interval = setInterval(loadPublications, 10000);
+
+    return () => clearInterval(interval);
   }, []);
 
   const loadPublications = async () => {

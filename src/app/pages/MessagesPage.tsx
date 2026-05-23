@@ -114,84 +114,92 @@ export default function MessagesPage() {
     setLoading(true);
     setError("");
 
-    Promise.allSettled([userAPI.list(), proposalsAPI.getSent(), proposalsAPI.getReceived()])
-      .then(([usersRes, sentRes, recvRes]) => {
-        if (cancelled) return;
+    const loadConversations = () => {
+      Promise.allSettled([userAPI.list(), proposalsAPI.getSent(), proposalsAPI.getReceived()])
+        .then(([usersRes, sentRes, recvRes]) => {
+          if (cancelled) return;
 
-        const users: UserDTO[] =
-          usersRes.status === "fulfilled" && Array.isArray(usersRes.value.data) ? usersRes.value.data : [];
-        const byEmail = new Map<string, UserDTO>();
-        users.forEach((u) => {
-          if (u?.correo) byEmail.set(String(u.correo).toLowerCase(), u);
-        });
-
-        const sent: BackendProposalDTO[] =
-          sentRes.status === "fulfilled" && Array.isArray(sentRes.value.data) ? sentRes.value.data : [];
-        const received: BackendProposalDTO[] =
-          recvRes.status === "fulfilled" && Array.isArray(recvRes.value.data) ? recvRes.value.data : [];
-
-        const accepted = [...sent.map((p) => ({ p, tipo: "enviada" as const })), ...received.map((p) => ({ p, tipo: "recibida" as const }))]
-          .filter(({ p }) => mapEstado(p.estado) === "aceptada")
-          .filter(({ p }) => p.publicacionId != null);
-
-        const convs: Conversation[] = [];
-        const seen = new Set<string>();
-
-        accepted.forEach(({ p, tipo }) => {
-          const publicacionId = Number(p.publicacionId);
-          if (!Number.isFinite(publicacionId)) return;
-
-          const otherEmailRaw = tipo === "enviada" ? p.usuarioDestino : p.usuarioOrigen;
-          const otherEmail = (otherEmailRaw || "").trim();
-          if (!otherEmail) return;
-
-          const otherUser = byEmail.get(otherEmail.toLowerCase());
-          const otherName = otherUser?.nombre || otherEmail;
-          const otherId = otherUser?.id ?? null;
-          const key = `${publicacionId}:${otherEmail.toLowerCase()}`;
-          if (seen.has(key)) return;
-          seen.add(key);
-
-          const titulo = p?.tituloPublicacion?.titulo || `Publicación #${publicacionId}`;
-
-          convs.push({
-            key,
-            publicacionId,
-            publicacionTitulo: titulo,
-            other: {
-              id: otherId,
-              correo: otherEmail,
-              nombre: otherName,
-              initials: initialsFromName(otherName),
-            },
+          const users: UserDTO[] =
+            usersRes.status === "fulfilled" && Array.isArray(usersRes.value.data) ? usersRes.value.data : [];
+          const byEmail = new Map<string, UserDTO>();
+          users.forEach((u) => {
+            if (u?.correo) byEmail.set(String(u.correo).toLowerCase(), u);
           });
-        });
 
-        setConversations(convs);
+          const sent: BackendProposalDTO[] =
+            sentRes.status === "fulfilled" && Array.isArray(sentRes.value.data) ? sentRes.value.data : [];
+          const received: BackendProposalDTO[] =
+            recvRes.status === "fulfilled" && Array.isArray(recvRes.value.data) ? recvRes.value.data : [];
 
-        // Preselección desde query params (si aplica)
-        if (preselectPublicacionId != null && preselectWith) {
-          const targetKey = `${preselectPublicacionId}:${preselectWith.toLowerCase()}`;
-          if (convs.some((c) => c.key === targetKey)) {
-            setSelectedKey(targetKey);
-            return;
+          const accepted = [...sent.map((p) => ({ p, tipo: "enviada" as const })), ...received.map((p) => ({ p, tipo: "recibida" as const }))]
+            .filter(({ p }) => mapEstado(p.estado) === "aceptada")
+            .filter(({ p }) => p.publicacionId != null);
+
+          const convs: Conversation[] = [];
+          const seen = new Set<string>();
+
+          accepted.forEach(({ p, tipo }) => {
+            const publicacionId = Number(p.publicacionId);
+            if (!Number.isFinite(publicacionId)) return;
+
+            const otherEmailRaw = tipo === "enviada" ? p.usuarioDestino : p.usuarioOrigen;
+            const otherEmail = (otherEmailRaw || "").trim();
+            if (!otherEmail) return;
+
+            const otherUser = byEmail.get(otherEmail.toLowerCase());
+            const otherName = otherUser?.nombre || otherEmail;
+            const otherId = otherUser?.id ?? null;
+            const key = `${publicacionId}:${otherEmail.toLowerCase()}`;
+            if (seen.has(key)) return;
+            seen.add(key);
+
+            const titulo = p?.tituloPublicacion?.titulo || `Publicación #${publicacionId}`;
+
+            convs.push({
+              key,
+              publicacionId,
+              publicacionTitulo: titulo,
+              other: {
+                id: otherId,
+                correo: otherEmail,
+                nombre: otherName,
+                initials: initialsFromName(otherName),
+              },
+            });
+          });
+
+          setConversations(convs);
+
+          // Preselección desde query params (si aplica)
+          if (preselectPublicacionId != null && preselectWith) {
+            const targetKey = `${preselectPublicacionId}:${preselectWith.toLowerCase()}`;
+            if (convs.some((c) => c.key === targetKey)) {
+              setSelectedKey(targetKey);
+              return;
+            }
           }
-        }
 
-        setSelectedKey(convs[0]?.key ?? null);
-      })
-      .catch((e: any) => {
-        if (cancelled) return;
-        setError(e?.message || "No se pudieron cargar las conversaciones");
-        setConversations([]);
-      })
-      .finally(() => {
-        if (cancelled) return;
-        setLoading(false);
-      });
+          setSelectedKey(convs[0]?.key ?? null);
+        })
+        .catch((e: any) => {
+          if (cancelled) return;
+          setError(e?.message || "No se pudieron cargar las conversaciones");
+          setConversations([]);
+        })
+        .finally(() => {
+          if (cancelled) return;
+          setLoading(false);
+        });
+    };
+
+    loadConversations();
+
+    // Polling cada 10 segundos para nuevas conversaciones aceptadas
+    const interval = setInterval(loadConversations, 10000);
 
     return () => {
       cancelled = true;
+      clearInterval(interval);
     };
   }, [currentUserId, navigate, preselectPublicacionId, preselectWith]);
 
@@ -210,28 +218,36 @@ export default function MessagesPage() {
     setMessagesLoading(true);
     setError("");
 
-    messagesAPI
-      .getConversation({
-        usuario1: currentUserId,
-        usuario2: selectedConversation.other.id,
-        publicacionId: selectedConversation.publicacionId,
-      })
-      .then((res) => {
-        if (cancelled) return;
-        setMessages(Array.isArray(res.data) ? res.data : []);
-      })
-      .catch((err: any) => {
-        if (cancelled) return;
-        setMessages([]);
-        setError(err?.response?.data?.message || "No se pudieron cargar los mensajes");
-      })
-      .finally(() => {
-        if (cancelled) return;
-        setMessagesLoading(false);
-      });
+    const loadMessages = () => {
+      messagesAPI
+        .getConversation({
+          usuario1: currentUserId,
+          usuario2: selectedConversation.other.id,
+          publicacionId: selectedConversation.publicacionId,
+        })
+        .then((res) => {
+          if (cancelled) return;
+          setMessages(Array.isArray(res.data) ? res.data : []);
+        })
+        .catch((err: any) => {
+          if (cancelled) return;
+          setMessages([]);
+          setError(err?.response?.data?.message || "No se pudieron cargar los mensajes");
+        })
+        .finally(() => {
+          if (cancelled) return;
+          setMessagesLoading(false);
+        });
+    };
+
+    loadMessages();
+
+    // Polling cada 3 segundos para nuevos mensajes en tiempo real
+    const interval = setInterval(loadMessages, 3000);
 
     return () => {
       cancelled = true;
+      clearInterval(interval);
     };
   }, [currentUserId, selectedConversation]);
 

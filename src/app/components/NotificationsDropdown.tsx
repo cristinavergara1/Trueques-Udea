@@ -59,8 +59,8 @@ export default function NotificationsDropdown() {
 
     loadNotifications();
 
-    // Polling cada 10 segundos para actualizar notificaciones en background
-    const interval = setInterval(loadNotifications, 10000);
+    // Polling cada 3 segundos para actualizar notificaciones en tiempo real
+    const interval = setInterval(loadNotifications, 3000);
 
     return () => {
       cancelled = true;
