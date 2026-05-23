@@ -68,7 +68,7 @@ export const authAPI = {
 		}),
 
 	login: (correo: string, password: string) =>
-		api.post('/usuarios/login', { correo, password }),
+    api.post('/auth/login', { correo, password }),
 };
 
 // ========================

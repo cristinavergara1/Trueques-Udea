@@ -11,6 +11,12 @@ export default function Navbar({ isAuthenticated = false }: NavbarProps) {
   const navigate = useNavigate();
   const location = useLocation();
 
+  const handleLogout = () => {
+    localStorage.removeItem("token");
+    localStorage.removeItem("user");
+    navigate("/");
+  };
+
   const storedUser = JSON.parse(localStorage.getItem("user") || "{}") as any;
   const avatarInitials = getUserInitials(storedUser?.usuario ?? storedUser);
 
@@ -93,7 +99,7 @@ export default function Navbar({ isAuthenticated = false }: NavbarProps) {
               {avatarInitials}
             </button>
             <button
-              onClick={() => navigate("/")}
+              onClick={handleLogout}
               className="p-1.5 text-gray-500 hover:text-red-500 hover:bg-red-50 rounded-md transition-colors ml-1"
               title="Cerrar sesión"
             >
