@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { Send } from "lucide-react";
 import Navbar from "../components/Navbar";
@@ -89,7 +89,13 @@ export default function MessagesPage() {
   const [sending, setSending] = useState(false);
   const [newMessage, setNewMessage] = useState("");
   const [conversationsWithNewMessages, setConversationsWithNewMessages] = useState<Set<string>>(new Set());
-  const [lastMessageIds, setLastMessageIds] = useState<Map<string, number>>(new Map());
+  const [lastSeenMessageIds, setLastSeenMessageIds] = useState<Map<string, number>>(new Map());
+  const lastSeenMessageIdsRef = useRef<Map<string, number>>(new Map());
+
+  // Mantener la ref sincronizada con el state
+  useEffect(() => {
+    lastSeenMessageIdsRef.current = lastSeenMessageIds;
+  }, [lastSeenMessageIds]);
 
   const currentUserId = useMemo(() => getCurrentUserId(), []);
 
@@ -232,22 +238,20 @@ export default function MessagesPage() {
           const newMessages = Array.isArray(res.data) ? res.data : [];
           setMessages(newMessages);
 
-          // Detectar si hay mensajes nuevos
+          // Actualizar el último ID visto para esta conversación
           if (newMessages.length > 0) {
             const lastMessage = newMessages[newMessages.length - 1];
-            const lastId = lastMessage?.id;
-            const prevLastId = lastMessageIds.get(selectedConversation.key) || 0;
-
-            if (lastId && lastId > prevLastId) {
-              // Hay mensajes nuevos
-              setConversationsWithNewMessages((prev) => new Set([...prev, selectedConversation.key]));
-            }
-
-            // Actualizar el último ID visto
-            if (lastId) {
-              setLastMessageIds((prev) => new Map(prev).set(selectedConversation.key, lastId));
+            if (lastMessage?.id) {
+              setLastSeenMessageIds((prev) => new Map(prev).set(selectedConversation.key, lastMessage.id));
             }
           }
+
+          // Limpiar indicador de nuevo cuando se abre la conversación
+          setConversationsWithNewMessages((prev) => {
+            const updated = new Set(prev);
+            updated.delete(selectedConversation.key);
+            return updated;
+          });
         })
         .catch((err: any) => {
           if (cancelled) return;
@@ -269,7 +273,7 @@ export default function MessagesPage() {
       cancelled = true;
       clearInterval(interval);
     };
-  }, [currentUserId, selectedConversation, lastMessageIds]);
+  }, [currentUserId, selectedConversation?.key]);
 
   const sendMessage = async () => {
     if (!selectedConversation || currentUserId == null) return;
@@ -309,6 +313,56 @@ export default function MessagesPage() {
       });
     }
   }, [selectedKey]);
+
+  // Verificar mensajes nuevos en conversaciones no seleccionadas
+  useEffect(() => {
+    if (!currentUserId || conversations.length === 0) return;
+
+    let cancelled = false;
+
+    const checkNewMessages = async () => {
+      for (const conv of conversations) {
+        if (cancelled) return;
+        if (conv.key === selectedKey) continue; // Saltar la seleccionada
+        if (!conv.other.id) continue;
+
+        try {
+          const res = await messagesAPI.getConversation({
+            usuario1: currentUserId,
+            usuario2: conv.other.id,
+            publicacionId: conv.publicacionId,
+          });
+
+          if (cancelled) return;
+
+          const msgs = Array.isArray(res.data) ? res.data : [];
+          if (msgs.length === 0) continue;
+
+          const lastMessage = msgs[msgs.length - 1];
+          if (!lastMessage?.id) continue;
+
+          const lastSeenId = lastSeenMessageIdsRef.current.get(conv.key) || 0;
+
+          // Si hay un mensaje más nuevo que el último visto, marcar como nuevo
+          if (lastMessage.id > lastSeenId) {
+            setConversationsWithNewMessages((prev) => new Set([...prev, conv.key]));
+          }
+        } catch {
+          // Ignorar errores
+        }
+      }
+    };
+
+    checkNewMessages();
+
+    // Verificar cada 5 segundos
+    const interval = setInterval(checkNewMessages, 5000);
+
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [currentUserId, conversations, selectedKey]);
 
   return (
     <div className="min-h-screen bg-gray-50">
