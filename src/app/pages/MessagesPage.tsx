@@ -1,74 +1,266 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useLocation, useNavigate } from "react-router";
 import { Send } from "lucide-react";
 import Navbar from "../components/Navbar";
 
-const CONVERSATIONS = [
-  {
-    id: 1,
-    usuario: "María González",
-    initials: "MG",
-    color: "#1B6B35",
-    ultimoMensaje: "¡Perfecto! ¿Cuándo podemos reunirnos?",
-    hora: "10:30",
-    noLeidos: 2,
-    mensajes: [
-      { id: 1, remitente: "yo", texto: "Hola María, vi tu publicación de clases de Python y me interesa mucho.", hora: "10:00" },
-      { id: 2, remitente: "ellos", texto: "¡Hola! Claro, con gusto. ¿Qué nivel de Python tienes?", hora: "10:05" },
-      { id: 3, remitente: "yo", texto: "Básico, apenas estoy empezando. Puedo ofrecerte diseño en Figma a cambio.", hora: "10:20" },
-      { id: 4, remitente: "ellos", texto: "¡Perfecto! ¿Cuándo podemos reunirnos?", hora: "10:30" },
-    ],
-  },
-  {
-    id: 2,
-    usuario: "Carlos Restrepo",
-    initials: "CR",
-    color: "#2563eb",
-    ultimoMensaje: "La calculadora está en perfecto estado.",
-    hora: "Ayer",
-    noLeidos: 0,
-    mensajes: [
-      { id: 1, remitente: "ellos", texto: "Hola! Vi que quieres intercambiar por la calculadora.", hora: "Ayer" },
-      { id: 2, remitente: "yo", texto: "Sí, ¿en qué estado está exactamente?", hora: "Ayer" },
-      { id: 3, remitente: "ellos", texto: "La calculadora está en perfecto estado.", hora: "Ayer" },
-    ],
-  },
-  {
-    id: 3,
-    usuario: "Laura Sánchez",
-    initials: "LS",
-    color: "#7c3aed",
-    ultimoMensaje: "Tengo la mochila disponible esta semana.",
-    hora: "Lun",
-    noLeidos: 0,
-    mensajes: [
-      { id: 1, remitente: "yo", texto: "Hola Laura, me interesa la mochila.", hora: "Lun" },
-      { id: 2, remitente: "ellos", texto: "Tengo la mochila disponible esta semana.", hora: "Lun" },
-    ],
-  },
-];
+import { messagesAPI, proposalsAPI, userAPI } from "../services/api";
+
+type UserDTO = {
+  id: number;
+  nombre: string;
+  correo: string;
+  programa?: string | null;
+};
+
+type BackendProposalDTO = {
+  id: number;
+  oferta: string;
+  mensaje?: string | null;
+  estado: string;
+  fechaCreacion?: string;
+  fechaDecision?: string | null;
+  usuarioOrigen?: string | null;
+  usuarioDestino?: string | null;
+  publicacionId?: number;
+  tituloPublicacion?: { titulo?: string } | null;
+};
+
+type MessageDTO = {
+  id: number;
+  contenido: string;
+  fechaEnvio?: string;
+  remitenteId: number;
+  remitenteNombre?: string;
+  destinatarioId: number;
+  destinatarioNombre?: string;
+  publicacionId: number;
+};
+
+type Conversation = {
+  key: string;
+  publicacionId: number;
+  publicacionTitulo: string;
+  other: {
+    id: number | null;
+    correo: string;
+    nombre: string;
+    initials: string;
+  };
+};
+
+function getCurrentUserId(): number | null {
+  const rawUser = localStorage.getItem("user");
+  if (!rawUser) return null;
+  try {
+    const parsed = JSON.parse(rawUser);
+    const rawId = parsed?.id ?? parsed?.idUsuario ?? parsed?.userId ?? parsed?.usuarioId ?? parsed?.usuario?.id;
+    const id = Number(rawId);
+    return Number.isFinite(id) ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+function initialsFromName(name: string) {
+  const parts = (name || "").trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  const first = parts[0]?.[0] || "";
+  const last = parts.length > 1 ? parts[parts.length - 1]?.[0] || "" : "";
+  return (first + last).toUpperCase();
+}
+
+function mapEstado(estado?: string) {
+  const normalized = (estado || "").trim().toUpperCase();
+  if (normalized === "ACEPTADA") return "aceptada";
+  if (normalized === "RECHAZADA") return "rechazada";
+  return "pendiente";
+}
 
 export default function MessagesPage() {
-  const [selectedId, setSelectedId] = useState(1);
+  const navigate = useNavigate();
+  const location = useLocation();
+
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [messages, setMessages] = useState<MessageDTO[]>([]);
+  const [messagesLoading, setMessagesLoading] = useState(false);
+  const [sending, setSending] = useState(false);
   const [newMessage, setNewMessage] = useState("");
-  const [conversations, setConversations] = useState(CONVERSATIONS);
 
-  const selected = conversations.find((c) => c.id === selectedId)!;
+  const currentUserId = useMemo(() => getCurrentUserId(), []);
 
-  const sendMessage = () => {
-    if (!newMessage.trim()) return;
-    setConversations((prev) =>
-      prev.map((c) =>
-        c.id === selectedId
-          ? {
-              ...c,
-              ultimoMensaje: newMessage,
-              hora: "Ahora",
-              mensajes: [...c.mensajes, { id: Date.now(), remitente: "yo", texto: newMessage, hora: "Ahora" }],
-            }
-          : c
-      )
-    );
-    setNewMessage("");
+  const query = useMemo(() => new URLSearchParams(location.search), [location.search]);
+  const preselectPublicacionId = useMemo(() => {
+    const raw = query.get("publicacionId");
+    const parsed = raw ? Number(raw) : NaN;
+    return Number.isFinite(parsed) ? parsed : null;
+  }, [query]);
+  const preselectWith = useMemo(() => query.get("with"), [query]);
+
+  const selectedConversation = useMemo(
+    () => conversations.find((c) => c.key === selectedKey) || null,
+    [conversations, selectedKey]
+  );
+
+  useEffect(() => {
+    if (!localStorage.getItem("token") || currentUserId == null) {
+      navigate("/login");
+      return;
+    }
+
+    let cancelled = false;
+    setLoading(true);
+    setError("");
+
+    Promise.allSettled([userAPI.list(), proposalsAPI.getSent(), proposalsAPI.getReceived()])
+      .then(([usersRes, sentRes, recvRes]) => {
+        if (cancelled) return;
+
+        const users: UserDTO[] =
+          usersRes.status === "fulfilled" && Array.isArray(usersRes.value.data) ? usersRes.value.data : [];
+        const byEmail = new Map<string, UserDTO>();
+        users.forEach((u) => {
+          if (u?.correo) byEmail.set(String(u.correo).toLowerCase(), u);
+        });
+
+        const sent: BackendProposalDTO[] =
+          sentRes.status === "fulfilled" && Array.isArray(sentRes.value.data) ? sentRes.value.data : [];
+        const received: BackendProposalDTO[] =
+          recvRes.status === "fulfilled" && Array.isArray(recvRes.value.data) ? recvRes.value.data : [];
+
+        const accepted = [...sent.map((p) => ({ p, tipo: "enviada" as const })), ...received.map((p) => ({ p, tipo: "recibida" as const }))]
+          .filter(({ p }) => mapEstado(p.estado) === "aceptada")
+          .filter(({ p }) => p.publicacionId != null);
+
+        const convs: Conversation[] = [];
+        const seen = new Set<string>();
+
+        accepted.forEach(({ p, tipo }) => {
+          const publicacionId = Number(p.publicacionId);
+          if (!Number.isFinite(publicacionId)) return;
+
+          const otherEmailRaw = tipo === "enviada" ? p.usuarioDestino : p.usuarioOrigen;
+          const otherEmail = (otherEmailRaw || "").trim();
+          if (!otherEmail) return;
+
+          const otherUser = byEmail.get(otherEmail.toLowerCase());
+          const otherName = otherUser?.nombre || otherEmail;
+          const otherId = otherUser?.id ?? null;
+          const key = `${publicacionId}:${otherEmail.toLowerCase()}`;
+          if (seen.has(key)) return;
+          seen.add(key);
+
+          const titulo = p?.tituloPublicacion?.titulo || `Publicación #${publicacionId}`;
+
+          convs.push({
+            key,
+            publicacionId,
+            publicacionTitulo: titulo,
+            other: {
+              id: otherId,
+              correo: otherEmail,
+              nombre: otherName,
+              initials: initialsFromName(otherName),
+            },
+          });
+        });
+
+        setConversations(convs);
+
+        // Preselección desde query params (si aplica)
+        if (preselectPublicacionId != null && preselectWith) {
+          const targetKey = `${preselectPublicacionId}:${preselectWith.toLowerCase()}`;
+          if (convs.some((c) => c.key === targetKey)) {
+            setSelectedKey(targetKey);
+            return;
+          }
+        }
+
+        setSelectedKey(convs[0]?.key ?? null);
+      })
+      .catch((e: any) => {
+        if (cancelled) return;
+        setError(e?.message || "No se pudieron cargar las conversaciones");
+        setConversations([]);
+      })
+      .finally(() => {
+        if (cancelled) return;
+        setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUserId, navigate, preselectPublicacionId, preselectWith]);
+
+  useEffect(() => {
+    if (!selectedConversation || currentUserId == null) {
+      setMessages([]);
+      return;
+    }
+
+    if (selectedConversation.other.id == null) {
+      setMessages([]);
+      return;
+    }
+
+    let cancelled = false;
+    setMessagesLoading(true);
+    setError("");
+
+    messagesAPI
+      .getConversation({
+        usuario1: currentUserId,
+        usuario2: selectedConversation.other.id,
+        publicacionId: selectedConversation.publicacionId,
+      })
+      .then((res) => {
+        if (cancelled) return;
+        setMessages(Array.isArray(res.data) ? res.data : []);
+      })
+      .catch((err: any) => {
+        if (cancelled) return;
+        setMessages([]);
+        setError(err?.response?.data?.message || "No se pudieron cargar los mensajes");
+      })
+      .finally(() => {
+        if (cancelled) return;
+        setMessagesLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUserId, selectedConversation]);
+
+  const sendMessage = async () => {
+    if (!selectedConversation || currentUserId == null) return;
+    if (selectedConversation.other.id == null) {
+      alert("No se pudo identificar el usuario destinatario");
+      return;
+    }
+
+    const contenido = newMessage.trim();
+    if (!contenido) return;
+
+    try {
+      setSending(true);
+      const res = await messagesAPI.send({
+        remitenteId: currentUserId,
+        destinatarioId: selectedConversation.other.id,
+        publicacionId: selectedConversation.publicacionId,
+        contenido,
+      });
+
+      setMessages((prev) => [...prev, res.data as MessageDTO]);
+      setNewMessage("");
+    } catch (err: any) {
+      alert(err?.response?.data?.message || "No se pudo enviar el mensaje");
+    } finally {
+      setSending(false);
+    }
   };
 
   return (
@@ -78,45 +270,52 @@ export default function MessagesPage() {
       <main className="max-w-5xl mx-auto px-4 py-6">
         <h1 className="text-2xl text-gray-900 mb-4" style={{ fontWeight: 700 }}>Mensajes</h1>
 
+        {loading && <p className="text-sm text-gray-500">Cargando conversaciones...</p>}
+        {!loading && error && <p className="text-sm text-red-500 mb-3">{error}</p>}
+
+        {!loading && (
         <div className="bg-white border border-gray-200 rounded-xl overflow-hidden flex" style={{ height: "calc(100vh - 180px)", minHeight: 400 }}>
           {/* Sidebar */}
           <div className="w-72 border-r border-gray-100 flex flex-col flex-shrink-0">
             <div className="p-3 border-b border-gray-100">
               <input
                 type="text"
-                placeholder="Buscar conversación..."
+                placeholder="Conversaciones (solo aceptadas)"
                 className="w-full px-3 py-2 border border-gray-200 rounded-md text-sm focus:outline-none focus:border-[#1B6B35]"
+                disabled
               />
             </div>
             <div className="flex-1 overflow-y-auto">
-              {conversations.map((conv) => (
-                <button
-                  key={conv.id}
-                  onClick={() => setSelectedId(conv.id)}
-                  className={`w-full flex items-center gap-3 p-3 hover:bg-gray-50 transition-colors text-left border-b border-gray-50 ${
-                    selectedId === conv.id ? "bg-green-50" : ""
-                  }`}
-                >
-                  <div
-                    className="w-10 h-10 rounded-full flex items-center justify-center text-white text-sm flex-shrink-0"
-                    style={{ backgroundColor: conv.color, fontWeight: 700 }}
+              {conversations.length === 0 ? (
+                <div className="p-4 text-sm text-gray-500">
+                  No tienes conversaciones aún. Se habilitan cuando una propuesta queda <strong>aceptada</strong>.
+                </div>
+              ) : (
+                conversations.map((conv) => (
+                  <button
+                    key={conv.key}
+                    onClick={() => setSelectedKey(conv.key)}
+                    className={`w-full flex items-center gap-3 p-3 hover:bg-gray-50 transition-colors text-left border-b border-gray-50 ${
+                      selectedKey === conv.key ? "bg-green-50" : ""
+                    }`}
                   >
-                    {conv.initials}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex justify-between items-center mb-0.5">
-                      <span className="text-sm text-gray-900 truncate" style={{ fontWeight: 600 }}>{conv.usuario}</span>
-                      <span className="text-xs text-gray-400 flex-shrink-0">{conv.hora}</span>
+                    <div
+                      className="w-10 h-10 rounded-full flex items-center justify-center text-white text-sm flex-shrink-0"
+                      style={{ backgroundColor: "#1B6B35", fontWeight: 700 }}
+                    >
+                      {conv.other.initials}
                     </div>
-                    <p className="text-xs text-gray-500 truncate">{conv.ultimoMensaje}</p>
-                  </div>
-                  {conv.noLeidos > 0 && (
-                    <span className="w-5 h-5 bg-[#1B6B35] text-white text-xs rounded-full flex items-center justify-center flex-shrink-0" style={{ fontWeight: 700 }}>
-                      {conv.noLeidos}
-                    </span>
-                  )}
-                </button>
-              ))}
+                    <div className="flex-1 min-w-0">
+                      <div className="flex justify-between items-center mb-0.5">
+                        <span className="text-sm text-gray-900 truncate" style={{ fontWeight: 600 }}>
+                          {conv.other.nombre}
+                        </span>
+                      </div>
+                      <p className="text-xs text-gray-500 truncate">{conv.publicacionTitulo}</p>
+                    </div>
+                  </button>
+                ))
+              )}
             </div>
           </div>
 
@@ -124,39 +323,55 @@ export default function MessagesPage() {
           <div className="flex-1 flex flex-col">
             {/* Header */}
             <div className="flex items-center gap-3 p-4 border-b border-gray-100">
-              <div
-                className="w-9 h-9 rounded-full flex items-center justify-center text-white text-sm"
-                style={{ backgroundColor: selected.color, fontWeight: 700 }}
-              >
-                {selected.initials}
-              </div>
-              <div>
-                <p className="text-sm text-gray-900" style={{ fontWeight: 600 }}>{selected.usuario}</p>
-                <p className="text-xs text-green-500">En línea</p>
-              </div>
+              {selectedConversation ? (
+                <>
+                  <div
+                    className="w-9 h-9 rounded-full flex items-center justify-center text-white text-sm"
+                    style={{ backgroundColor: "#1B6B35", fontWeight: 700 }}
+                  >
+                    {selectedConversation.other.initials}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm text-gray-900 truncate" style={{ fontWeight: 600 }}>
+                      {selectedConversation.other.nombre}
+                    </p>
+                    <p className="text-xs text-gray-500 truncate">{selectedConversation.publicacionTitulo}</p>
+                  </div>
+                </>
+              ) : (
+                <p className="text-sm text-gray-500">Selecciona una conversación</p>
+              )}
             </div>
 
             {/* Messages */}
             <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-3">
-              {selected.mensajes.map((msg) => (
-                <div
-                  key={msg.id}
-                  className={`flex ${msg.remitente === "yo" ? "justify-end" : "justify-start"}`}
-                >
-                  <div
-                    className={`max-w-xs px-4 py-2.5 rounded-2xl text-sm ${
-                      msg.remitente === "yo"
-                        ? "bg-[#1B6B35] text-white rounded-tr-sm"
-                        : "bg-gray-100 text-gray-800 rounded-tl-sm"
-                    }`}
-                  >
-                    <p className="leading-relaxed">{msg.texto}</p>
-                    <p className={`text-xs mt-1 ${msg.remitente === "yo" ? "text-green-200" : "text-gray-400"}`}>
-                      {msg.hora}
-                    </p>
+              {messagesLoading && <p className="text-sm text-gray-500">Cargando mensajes...</p>}
+              {!messagesLoading && selectedConversation?.other.id == null && selectedConversation && (
+                <p className="text-sm text-gray-500">No se pudo resolver el ID del usuario (correo: {selectedConversation.other.correo}).</p>
+              )}
+              {!messagesLoading && selectedConversation && selectedConversation.other.id != null && messages.length === 0 && (
+                <p className="text-sm text-gray-400">Aún no hay mensajes en esta conversación.</p>
+              )}
+              {!messagesLoading && messages.map((msg) => {
+                const isMine = currentUserId != null && msg.remitenteId === currentUserId;
+                const time = msg.fechaEnvio
+                  ? new Date(msg.fechaEnvio).toLocaleString("es-CO", { dateStyle: "short", timeStyle: "short" })
+                  : "";
+                return (
+                  <div key={msg.id} className={`flex ${isMine ? "justify-end" : "justify-start"}`}>
+                    <div
+                      className={`max-w-xs px-4 py-2.5 rounded-2xl text-sm ${
+                        isMine ? "bg-[#1B6B35] text-white rounded-tr-sm" : "bg-gray-100 text-gray-800 rounded-tl-sm"
+                      }`}
+                    >
+                      <p className="leading-relaxed">{msg.contenido}</p>
+                      {time && (
+                        <p className={`text-xs mt-1 ${isMine ? "text-green-200" : "text-gray-400"}`}>{time}</p>
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             {/* Input */}
@@ -168,16 +383,19 @@ export default function MessagesPage() {
                 onChange={(e) => setNewMessage(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && sendMessage()}
                 className="flex-1 px-4 py-2.5 border border-gray-200 rounded-full text-sm focus:outline-none focus:border-[#1B6B35]"
+                disabled={!selectedConversation || sending || selectedConversation.other.id == null}
               />
               <button
                 onClick={sendMessage}
                 className="w-10 h-10 bg-[#1B6B35] text-white rounded-full flex items-center justify-center hover:bg-[#155229] transition-colors flex-shrink-0"
+                disabled={!selectedConversation || sending || selectedConversation.other.id == null}
               >
                 <Send size={15} />
               </button>
             </div>
           </div>
         </div>
+        )}
       </main>
     </div>
   );

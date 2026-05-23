@@ -8,7 +8,6 @@ import CreatePublicationPage from "./pages/CreatePublicationPage";
 import ProposalsPage from "./pages/ProposalsPage";
 import MessagesPage from "./pages/MessagesPage";
 import CodeExportPage from "./pages/CodeExportPage";
-import MyExchangesPage from "./pages/MyExchangesPage";
 import ProfilePage from "./pages/ProfilePage";
 import AdminPage from "./pages/AdminPage";
 

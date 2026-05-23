@@ -192,21 +192,18 @@ export const notificationsAPI = {
 // Messages Endpoints
 // ========================
 export const messagesAPI = {
-  getConversations: () => api.get('/mensajes/conversaciones'),
+  getConversation: (params: { usuario1: number; usuario2: number; publicacionId: number }) =>
+    api.get('/mensajes/conversacion', { params }),
 
-  getMessages: (userId: number) => api.get(`/mensajes/${userId}`),
-
-  send: (destinatarioId: number, contenido: string) =>
-    api.post('/mensajes', { destinatarioId, contenido }),
+  send: (data: { remitenteId: number; destinatarioId: number; publicacionId: number; contenido: string }) =>
+    api.post('/mensajes', data),
 };
 
 // ========================
 // User Endpoints
 // ========================
 export const userAPI = {
-  getProfile: () => api.get('/usuarios/perfil'),
-
-  updateProfile: (data: any) => api.put('/usuarios/perfil', data),
+  list: () => api.get('/usuarios'),
 
   getById: (id: number) => api.get(`/usuarios/${id}`),
 };
