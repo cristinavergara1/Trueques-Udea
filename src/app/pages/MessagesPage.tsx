@@ -345,8 +345,8 @@ export default function MessagesPage() {
                     <button
                       key={conv.key}
                       onClick={() => setSelectedKey(conv.key)}
-                      className={`w-full flex items-center gap-3 p-3 hover:bg-gray-50 transition-colors text-left border-b border-gray-50 ${
-                        isSelected ? "bg-green-50" : hasNewMessages ? "bg-blue-50" : ""
+                      className={`w-full flex items-center gap-3 p-3 hover:bg-gray-50 transition-all text-left border-b border-gray-50 ${
+                        isSelected ? "bg-green-50" : hasNewMessages ? "bg-blue-200 border-l-4 border-l-blue-500" : ""
                       }`}
                     >
                       <div
@@ -357,11 +357,16 @@ export default function MessagesPage() {
                       </div>
                       <div className="flex-1 min-w-0">
                         <div className="flex justify-between items-center mb-0.5">
-                          <span className="text-sm text-gray-900 truncate" style={{ fontWeight: 600 }}>
+                          <span 
+                            className={`text-sm truncate ${hasNewMessages && !isSelected ? "text-blue-900" : "text-gray-900"}`} 
+                            style={{ fontWeight: hasNewMessages && !isSelected ? 700 : 600 }}
+                          >
                             {conv.other.nombre}
                           </span>
                           {hasNewMessages && !isSelected && (
-                            <div className="w-2 h-2 rounded-full bg-red-500 flex-shrink-0 ml-1"></div>
+                            <span className="bg-red-600 text-white text-xs rounded-full w-6 h-6 flex items-center justify-center flex-shrink-0 ml-2" style={{ fontWeight: 700 }}>
+                              1
+                            </span>
                           )}
                         </div>
                         <p className="text-xs text-gray-500 truncate">{conv.publicacionTitulo}</p>
