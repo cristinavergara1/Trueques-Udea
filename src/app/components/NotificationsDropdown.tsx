@@ -41,6 +41,34 @@ export default function NotificationsDropdown() {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
+  // Cargar notificaciones al montar el componente
+  useEffect(() => {
+    let cancelled = false;
+    const loadNotifications = () => {
+      notificationsAPI
+        .getAll()
+        .then((res) => {
+          if (cancelled) return;
+          setNotifications(Array.isArray(res.data) ? res.data : []);
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setNotifications([]);
+        });
+    };
+
+    loadNotifications();
+
+    // Polling cada 10 segundos para actualizar notificaciones en background
+    const interval = setInterval(loadNotifications, 10000);
+
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, []);
+
+  // Cargar notificaciones cuando se abre el dropdown (actualización inmediata)
   useEffect(() => {
     if (!isOpen) return;
     let cancelled = false;
