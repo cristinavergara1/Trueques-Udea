@@ -88,6 +88,8 @@ export default function MessagesPage() {
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [sending, setSending] = useState(false);
   const [newMessage, setNewMessage] = useState("");
+  const [conversationsWithNewMessages, setConversationsWithNewMessages] = useState<Set<string>>(new Set());
+  const [lastMessageIds, setLastMessageIds] = useState<Map<string, number>>(new Map());
 
   const currentUserId = useMemo(() => getCurrentUserId(), []);
 
@@ -227,7 +229,25 @@ export default function MessagesPage() {
         })
         .then((res) => {
           if (cancelled) return;
-          setMessages(Array.isArray(res.data) ? res.data : []);
+          const newMessages = Array.isArray(res.data) ? res.data : [];
+          setMessages(newMessages);
+
+          // Detectar si hay mensajes nuevos
+          if (newMessages.length > 0) {
+            const lastMessage = newMessages[newMessages.length - 1];
+            const lastId = lastMessage?.id;
+            const prevLastId = lastMessageIds.get(selectedConversation.key) || 0;
+
+            if (lastId && lastId > prevLastId) {
+              // Hay mensajes nuevos
+              setConversationsWithNewMessages((prev) => new Set([...prev, selectedConversation.key]));
+            }
+
+            // Actualizar el último ID visto
+            if (lastId) {
+              setLastMessageIds((prev) => new Map(prev).set(selectedConversation.key, lastId));
+            }
+          }
         })
         .catch((err: any) => {
           if (cancelled) return;
@@ -249,7 +269,7 @@ export default function MessagesPage() {
       cancelled = true;
       clearInterval(interval);
     };
-  }, [currentUserId, selectedConversation]);
+  }, [currentUserId, selectedConversation, lastMessageIds]);
 
   const sendMessage = async () => {
     if (!selectedConversation || currentUserId == null) return;
@@ -279,6 +299,17 @@ export default function MessagesPage() {
     }
   };
 
+  // Limpiar indicador de mensaje nuevo cuando se selecciona la conversación
+  useEffect(() => {
+    if (selectedKey) {
+      setConversationsWithNewMessages((prev) => {
+        const updated = new Set(prev);
+        updated.delete(selectedKey);
+        return updated;
+      });
+    }
+  }, [selectedKey]);
+
   return (
     <div className="min-h-screen bg-gray-50">
       <Navbar isAuthenticated />
@@ -307,30 +338,37 @@ export default function MessagesPage() {
                   No tienes conversaciones aún. Se habilitan cuando una propuesta queda <strong>aceptada</strong>.
                 </div>
               ) : (
-                conversations.map((conv) => (
-                  <button
-                    key={conv.key}
-                    onClick={() => setSelectedKey(conv.key)}
-                    className={`w-full flex items-center gap-3 p-3 hover:bg-gray-50 transition-colors text-left border-b border-gray-50 ${
-                      selectedKey === conv.key ? "bg-green-50" : ""
-                    }`}
-                  >
-                    <div
-                      className="w-10 h-10 rounded-full flex items-center justify-center text-white text-sm flex-shrink-0"
-                      style={{ backgroundColor: "#1B6B35", fontWeight: 700 }}
+                conversations.map((conv) => {
+                  const hasNewMessages = conversationsWithNewMessages.has(conv.key);
+                  const isSelected = selectedKey === conv.key;
+                  return (
+                    <button
+                      key={conv.key}
+                      onClick={() => setSelectedKey(conv.key)}
+                      className={`w-full flex items-center gap-3 p-3 hover:bg-gray-50 transition-colors text-left border-b border-gray-50 ${
+                        isSelected ? "bg-green-50" : hasNewMessages ? "bg-blue-50" : ""
+                      }`}
                     >
-                      {conv.other.initials}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex justify-between items-center mb-0.5">
-                        <span className="text-sm text-gray-900 truncate" style={{ fontWeight: 600 }}>
-                          {conv.other.nombre}
-                        </span>
+                      <div
+                        className="w-10 h-10 rounded-full flex items-center justify-center text-white text-sm flex-shrink-0"
+                        style={{ backgroundColor: "#1B6B35", fontWeight: 700 }}
+                      >
+                        {conv.other.initials}
                       </div>
-                      <p className="text-xs text-gray-500 truncate">{conv.publicacionTitulo}</p>
-                    </div>
-                  </button>
-                ))
+                      <div className="flex-1 min-w-0">
+                        <div className="flex justify-between items-center mb-0.5">
+                          <span className="text-sm text-gray-900 truncate" style={{ fontWeight: 600 }}>
+                            {conv.other.nombre}
+                          </span>
+                          {hasNewMessages && !isSelected && (
+                            <div className="w-2 h-2 rounded-full bg-red-500 flex-shrink-0 ml-1"></div>
+                          )}
+                        </div>
+                        <p className="text-xs text-gray-500 truncate">{conv.publicacionTitulo}</p>
+                      </div>
+                    </button>
+                  );
+                })
               )}
             </div>
           </div>
