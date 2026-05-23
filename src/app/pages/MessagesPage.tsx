@@ -90,12 +90,18 @@ export default function MessagesPage() {
   const [newMessage, setNewMessage] = useState("");
   const [conversationsWithNewMessages, setConversationsWithNewMessages] = useState<Set<string>>(new Set());
   const [lastSeenMessageIds, setLastSeenMessageIds] = useState<Map<string, number>>(new Map());
+  const [messageCountPerConversation, setMessageCountPerConversation] = useState<Map<string, number>>(new Map());
   const lastSeenMessageIdsRef = useRef<Map<string, number>>(new Map());
+  const messageCountRef = useRef<Map<string, number>>(new Map());
 
-  // Mantener la ref sincronizada con el state
+  // Mantener las refs sincronizadas con el state
   useEffect(() => {
     lastSeenMessageIdsRef.current = lastSeenMessageIds;
   }, [lastSeenMessageIds]);
+
+  useEffect(() => {
+    messageCountRef.current = messageCountPerConversation;
+  }, [messageCountPerConversation]);
 
   const currentUserId = useMemo(() => getCurrentUserId(), []);
 
@@ -211,6 +217,54 @@ export default function MessagesPage() {
     };
   }, [currentUserId, navigate, preselectPublicacionId, preselectWith]);
 
+  // Inicializar últimos IDs visto cuando se cargan las conversaciones
+  useEffect(() => {
+    if (!currentUserId || conversations.length === 0) return;
+
+    let cancelled = false;
+
+    const initializeLastIds = async () => {
+      const newIds = new Map<string, number>();
+      const newCounts = new Map<string, number>();
+
+      for (const conv of conversations) {
+        if (cancelled) return;
+        if (!conv.other.id) continue;
+
+        try {
+          const res = await messagesAPI.getConversation({
+            usuario1: currentUserId,
+            usuario2: conv.other.id,
+            publicacionId: conv.publicacionId,
+          });
+
+          const msgs = Array.isArray(res.data) ? res.data : [];
+          newCounts.set(conv.key, msgs.length);
+          
+          if (msgs.length > 0) {
+            const lastMessage = msgs[msgs.length - 1];
+            if (lastMessage?.id) {
+              newIds.set(conv.key, lastMessage.id);
+            }
+          }
+        } catch {
+          // Ignorar errores
+        }
+      }
+
+      if (!cancelled) {
+        setLastSeenMessageIds(newIds);
+        setMessageCountPerConversation(newCounts);
+      }
+    };
+
+    initializeLastIds();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [conversations, currentUserId]);
+
   useEffect(() => {
     if (!selectedConversation || currentUserId == null) {
       setMessages([]);
@@ -238,12 +292,13 @@ export default function MessagesPage() {
           const newMessages = Array.isArray(res.data) ? res.data : [];
           setMessages(newMessages);
 
-          // Actualizar el último ID visto para esta conversación
+          // Actualizar el último ID visto y count para esta conversación
           if (newMessages.length > 0) {
             const lastMessage = newMessages[newMessages.length - 1];
             if (lastMessage?.id) {
               setLastSeenMessageIds((prev) => new Map(prev).set(selectedConversation.key, lastMessage.id));
             }
+            setMessageCountPerConversation((prev) => new Map(prev).set(selectedConversation.key, newMessages.length));
           }
 
           // Limpiar indicador de nuevo cuando se abre la conversación
@@ -336,16 +391,14 @@ export default function MessagesPage() {
           if (cancelled) return;
 
           const msgs = Array.isArray(res.data) ? res.data : [];
-          if (msgs.length === 0) continue;
+          const currentCount = messageCountRef.current.get(conv.key) || 0;
+          const newCount = msgs.length;
 
-          const lastMessage = msgs[msgs.length - 1];
-          if (!lastMessage?.id) continue;
-
-          const lastSeenId = lastSeenMessageIdsRef.current.get(conv.key) || 0;
-
-          // Si hay un mensaje más nuevo que el último visto, marcar como nuevo
-          if (lastMessage.id > lastSeenId) {
+          // Si el count de mensajes aumentó, hay mensaje nuevo
+          if (newCount > currentCount) {
             setConversationsWithNewMessages((prev) => new Set([...prev, conv.key]));
+            // Actualizar el count
+            setMessageCountPerConversation((prev) => new Map(prev).set(conv.key, newCount));
           }
         } catch {
           // Ignorar errores
